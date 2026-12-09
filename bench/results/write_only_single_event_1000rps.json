@@ -1,0 +1,49 @@
+{
+  "name": "write_only_single_event_1000rps",
+  "config": {
+    "WRITE_RPS": 1000,
+    "BATCH": 1,
+    "READ_RPS": 0,
+    "DURATION": "60s"
+  },
+  "endpoints": {
+    "events_page": {
+      "p(95)": 0,
+      "p(99)": 0,
+      "max": 0,
+      "avg": 0,
+      "p(50)": 0
+    },
+    "summary_month": {
+      "p(95)": 0,
+      "p(99)": 0,
+      "max": 0,
+      "avg": 0,
+      "p(50)": 0
+    },
+    "ingest": {
+      "avg": 0.7819434850121699,
+      "p(50)": 0.5318335000000001,
+      "p(95)": 1.1837249999999988,
+      "p(99)": 3.5661074999999935,
+      "max": 120.999583
+    },
+    "usage_24h_hourly": {
+      "p(50)": 0,
+      "p(95)": 0,
+      "p(99)": 0,
+      "max": 0,
+      "avg": 0
+    },
+    "usage_30d_daily": {
+      "avg": 0,
+      "p(50)": 0,
+      "p(95)": 0,
+      "p(99)": 0,
+      "max": 0
+    }
+  },
+  "http_reqs_per_s": 999.6794517388214,
+  "failed_rate": 0,
+  "dropped_iterations": 19
+}

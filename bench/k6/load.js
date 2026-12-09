@@ -23,13 +23,13 @@ const scenarios = {};
 if (WRITE_RPS > 0) {
   scenarios.writes = {
     executor: 'constant-arrival-rate', exec: 'write', rate: WRITE_RPS, timeUnit: '1s',
-    duration: DURATION, preAllocatedVUs: 100, maxVUs: 1000,
+    duration: DURATION, preAllocatedVUs: 50, maxVUs: 300,
   };
 }
 if (READ_RPS > 0) {
   scenarios.reads = {
     executor: 'constant-arrival-rate', exec: 'read', rate: READ_RPS, timeUnit: '1s',
-    duration: DURATION, preAllocatedVUs: 100, maxVUs: 1000,
+    duration: DURATION, preAllocatedVUs: 50, maxVUs: 300,
   };
 }
 

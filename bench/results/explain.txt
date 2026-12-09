@@ -1,0 +1,200 @@
+Timing is on.
+SET
+Time: 0.283 ms
+--- tenant sizes
+ tenant_id | events  
+-----------+---------
+         1 | 3551358
+      2500 |    6693
+(2 rows)
+
+Time: 2979.511 ms (00:02.980)
+--- 30-day daily usage, biggest tenant: daily rollup (what the API runs: whole days + edge hours)
+                                                                                              QUERY PLAN                                                                                               
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort (actual time=2.671..2.677 rows=248 loops=1)
+   Sort Key: (date_trunc('day'::text, usage_daily.bucket)), usage_daily.event_type
+   Sort Method: quicksort  Memory: 40kB
+   Buffers: shared hit=444
+   ->  HashAggregate (actual time=2.542..2.570 rows=248 loops=1)
+         Group Key: date_trunc('day'::text, usage_daily.bucket), usage_daily.event_type
+         Batches: 1  Memory Usage: 109kB
+         Buffers: shared hit=438
+         ->  Result (actual time=0.052..2.381 rows=424 loops=1)
+               Buffers: shared hit=438
+               ->  Append (actual time=0.051..2.298 rows=424 loops=1)
+                     Buffers: shared hit=438
+                     ->  Index Scan using usage_daily_pkey on usage_daily (actual time=0.050..1.673 rows=232 loops=1)
+                           Index Cond: ((tenant_id = 1) AND (bucket >= (date_trunc('day'::text, now()) - '29 days'::interval)) AND (bucket < date_trunc('day'::text, now())))
+                           Buffers: shared hit=238
+                     ->  Index Scan using usage_hourly_pkey on usage_hourly (actual time=0.042..0.358 rows=112 loops=1)
+                           Index Cond: ((tenant_id = 1) AND (bucket >= (date_trunc('hour'::text, now()) - '30 days'::interval)) AND (bucket < (date_trunc('day'::text, now()) - '29 days'::interval)))
+                           Buffers: shared hit=116
+                     ->  Index Scan using usage_hourly_pkey on usage_hourly usage_hourly_1 (actual time=0.012..0.229 rows=80 loops=1)
+                           Index Cond: ((tenant_id = 1) AND (bucket >= date_trunc('day'::text, now())) AND (bucket < date_trunc('hour'::text, now())))
+                           Buffers: shared hit=84
+ Planning:
+   Buffers: shared hit=72
+ Planning Time: 0.395 ms
+ Execution Time: 2.775 ms
+(25 rows)
+
+Time: 4.875 ms
+--- same from the hourly rollup only (first version; ~5,800 scattered pages)
+                                                   QUERY PLAN                                                   
+----------------------------------------------------------------------------------------------------------------
+ GroupAggregate (actual time=15.574..16.013 rows=248 loops=1)
+   Group Key: (date_trunc('day'::text, bucket)), event_type
+   Buffers: shared hit=5807
+   ->  Sort (actual time=15.568..15.688 rows=5760 loops=1)
+         Sort Key: (date_trunc('day'::text, bucket)), event_type
+         Sort Method: quicksort  Memory: 575kB
+         Buffers: shared hit=5807
+         ->  Index Scan using usage_hourly_pkey on usage_hourly (actual time=0.007..13.913 rows=5760 loops=1)
+               Index Cond: ((tenant_id = 1) AND (bucket >= (now() - '30 days'::interval)) AND (bucket < now()))
+               Buffers: shared hit=5807
+ Planning Time: 0.046 ms
+ Execution Time: 16.080 ms
+(12 rows)
+
+Time: 16.290 ms
+--- same from raw events (no rollup)
+                                                              QUERY PLAN                                                              
+--------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate (actual time=3061.465..3214.033 rows=248 loops=1)
+   Group Key: (date_trunc('day'::text, usage_events.occurred_at)), usage_events.event_type
+   Buffers: shared hit=39559 read=117413 written=24778, temp read=6259 written=6261
+   I/O Timings: shared read=1324.008 write=275.692, temp read=16.907 write=22.659
+   ->  Sort (actual time=3061.273..3134.661 rows=1112098 loops=1)
+         Sort Key: (date_trunc('day'::text, usage_events.occurred_at)), usage_events.event_type
+         Sort Method: external merge  Disk: 50072kB
+         Buffers: shared hit=39559 read=117413 written=24778, temp read=6259 written=6261
+         I/O Timings: shared read=1324.008 write=275.692, temp read=16.907 write=22.659
+         ->  Append (actual time=74.388..2756.246 rows=1112098 loops=1)
+               Buffers: shared hit=39559 read=117413 written=24778
+               I/O Timings: shared read=1324.008 write=275.692
+               Subplans Removed: 16
+               ->  Bitmap Heap Scan on usage_events_2026_11 usage_events_1 (actual time=74.387..1750.390 rows=350098 loops=1)
+                     Recheck Cond: ((tenant_id = 1) AND (occurred_at >= (now() - '30 days'::interval)) AND (occurred_at < now()))
+                     Heap Blocks: exact=104320
+                     Buffers: shared read=106433 written=22716
+                     I/O Timings: shared read=710.850 write=262.943
+                     ->  Bitmap Index Scan on usage_events_2026_11_pkey (actual time=64.682..64.684 rows=350098 loops=1)
+                           Index Cond: ((tenant_id = 1) AND (occurred_at >= (now() - '30 days'::interval)) AND (occurred_at < now()))
+                           Buffers: shared read=2113 written=778
+                           I/O Timings: shared read=12.578 write=10.305
+               ->  Bitmap Heap Scan on usage_events_2026_12 usage_events_2 (actual time=637.724..947.272 rows=762000 loops=1)
+                     Recheck Cond: ((tenant_id = 1) AND (occurred_at >= (now() - '30 days'::interval)) AND (occurred_at < now()))
+                     Heap Blocks: exact=44690
+                     Buffers: shared hit=39559 read=10980 written=2062
+                     I/O Timings: shared read=613.159 write=12.749
+                     ->  Bitmap Index Scan on usage_events_2026_12_pkey (actual time=634.096..634.099 rows=762000 loops=1)
+                           Index Cond: ((tenant_id = 1) AND (occurred_at >= (now() - '30 days'::interval)) AND (occurred_at < now()))
+                           Buffers: shared hit=4 read=5845 written=508
+                           I/O Timings: shared read=587.316 write=4.076
+ Planning:
+   Buffers: shared hit=817 read=17 written=1
+   I/O Timings: shared read=2.426 write=0.009
+ Planning Time: 3.811 ms
+ Execution Time: 3246.542 ms
+(36 rows)
+
+Time: 3252.208 ms (00:03.252)
+--- 180-day summary, biggest tenant (daily rollup)
+                                                                         QUERY PLAN                                                                          
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate (actual time=37.135..37.137 rows=8 loops=1)
+   Group Key: event_type
+   Batches: 1  Memory Usage: 24kB
+   Buffers: shared hit=1123 read=327
+   I/O Timings: shared read=29.529
+   ->  Index Scan using usage_daily_pkey on usage_daily (actual time=0.039..36.754 rows=1440 loops=1)
+         Index Cond: ((tenant_id = 1) AND (bucket >= (date_trunc('day'::text, now()) - '180 days'::interval)) AND (bucket < date_trunc('day'::text, now())))
+         Buffers: shared hit=1123 read=327
+         I/O Timings: shared read=29.529
+ Planning Time: 0.189 ms
+ Execution Time: 37.198 ms
+(11 rows)
+
+Time: 37.863 ms
+--- first page of raw events, biggest tenant (partition pruning + backward index scan)
+                                                                     QUERY PLAN                                                                     
+----------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.037..0.220 rows=100 loops=1)
+   Buffers: shared hit=101
+   ->  Merge Append (actual time=0.036..0.214 rows=100 loops=1)
+         Sort Key: usage_events.occurred_at DESC, usage_events.event_id DESC
+         Buffers: shared hit=101
+         Subplans Removed: 17
+         ->  Index Scan Backward using usage_events_2026_12_pkey on usage_events_2026_12 usage_events_1 (actual time=0.035..0.208 rows=100 loops=1)
+               Index Cond: ((tenant_id = 1) AND (occurred_at >= (now() - '7 days'::interval)) AND (occurred_at < now()))
+               Buffers: shared hit=101
+ Planning:
+   Buffers: shared hit=69
+ Planning Time: 0.702 ms
+ Execution Time: 0.272 ms
+(13 rows)
+
+Time: 1.395 ms
+--- deep page via keyset cursor (range bounded by the cursor -> Merge Append + Limit)
+                                                                                                                                                   QUERY PLAN                                                                                                                                                    
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit (actual time=0.017..0.353 rows=100 loops=1)
+   Buffers: shared hit=104
+   ->  Merge Append (actual time=0.016..0.346 rows=100 loops=1)
+         Sort Key: usage_events.occurred_at DESC, usage_events.event_id DESC
+         Buffers: shared hit=104
+         Subplans Removed: 17
+         ->  Index Scan Backward using usage_events_2026_12_pkey on usage_events_2026_12 usage_events_1 (actual time=0.016..0.337 rows=100 loops=1)
+               Index Cond: ((tenant_id = 1) AND (occurred_at >= (now() - '7 days'::interval)) AND (occurred_at < LEAST(now(), ((now() - '5 days'::interval) + '00:00:00.000001'::interval))) AND (ROW(occurred_at, event_id) < ROW((now() - '5 days'::interval), 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)))
+               Buffers: shared hit=104
+ Planning:
+   Buffers: shared hit=11
+ Planning Time: 0.322 ms
+ Execution Time: 0.380 ms
+(13 rows)
+
+Time: 0.945 ms
+--- sizes
+          relname          |   total    |    heap    
+---------------------------+------------+------------
+ usage_daily               | 1247 MB    | 772 MB
+ usage_events_2025_11      | 16 kB      | 0 bytes
+ usage_events_2025_11_pkey | 8192 bytes | 8192 bytes
+ usage_events_2025_12      | 16 kB      | 0 bytes
+ usage_events_2025_12_pkey | 8192 bytes | 8192 bytes
+ usage_events_2026_01      | 16 kB      | 0 bytes
+ usage_events_2026_01_pkey | 8192 bytes | 8192 bytes
+ usage_events_2026_02      | 16 kB      | 0 bytes
+ usage_events_2026_02_pkey | 8192 bytes | 8192 bytes
+ usage_events_2026_03      | 16 kB      | 0 bytes
+ usage_events_2026_03_pkey | 8192 bytes | 8192 bytes
+ usage_events_2026_04      | 16 kB      | 0 bytes
+ usage_events_2026_04_pkey | 8192 bytes | 8192 bytes
+ usage_events_2026_05      | 16 kB      | 0 bytes
+ usage_events_2026_05_pkey | 8192 bytes | 8192 bytes
+ usage_events_2026_06      | 769 MB     | 525 MB
+ usage_events_2026_06_pkey | 244 MB     | 244 MB
+ usage_events_2026_07      | 1282 MB    | 875 MB
+ usage_events_2026_07_pkey | 407 MB     | 407 MB
+ usage_events_2026_08      | 1282 MB    | 874 MB
+ usage_events_2026_08_pkey | 407 MB     | 407 MB
+ usage_events_2026_09      | 1240 MB    | 846 MB
+ usage_events_2026_09_pkey | 394 MB     | 394 MB
+ usage_events_2026_10      | 1282 MB    | 875 MB
+ usage_events_2026_10_pkey | 407 MB     | 407 MB
+ usage_events_2026_11      | 1240 MB    | 846 MB
+ usage_events_2026_11_pkey | 394 MB     | 394 MB
+ usage_events_2026_12      | 2134 MB    | 1283 MB
+ usage_events_2026_12_pkey | 851 MB     | 851 MB
+ usage_events_2027_01      | 16 kB      | 0 bytes
+ usage_events_2027_01_pkey | 8192 bytes | 8192 bytes
+ usage_events_2027_02      | 16 kB      | 0 bytes
+ usage_events_2027_02_pkey | 8192 bytes | 8192 bytes
+ usage_events_2027_03      | 16 kB      | 0 bytes
+ usage_events_2027_03_pkey | 8192 bytes | 8192 bytes
+ usage_events_default      | 16 kB      | 0 bytes
+ usage_hourly              | 6127 MB    | 3806 MB
+(37 rows)
+
+Time: 1.867 ms

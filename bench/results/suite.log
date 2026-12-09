@@ -1,0 +1,27 @@
+== warmup: 500 req/s, failed 0.000%, dropped 0
+usage_24h_hourly   p50 1.3ms  p95 7.9ms  p99 27.6ms  max 108.4ms
+usage_30d_daily    p50 3.4ms  p95 16.1ms  p99 37.3ms  max 121.5ms
+summary_month      p50 3.4ms  p95 16.1ms  p99 36.1ms  max 106.7ms
+events_page        p50 1.4ms  p95 5.4ms  p99 18.2ms  max 54.4ms
+ingest             p50 2.5ms  p95 8.3ms  p99 20.9ms  max 73.2ms
+== mixed_20k_events_300_reads: 500 req/s, failed 0.000%, dropped 0
+ingest             p50 1.6ms  p95 3.0ms  p99 8.3ms  max 76.3ms
+usage_30d_daily    p50 1.6ms  p95 3.9ms  p99 8.6ms  max 50.0ms
+usage_24h_hourly   p50 0.8ms  p95 1.8ms  p99 5.0ms  max 39.4ms
+summary_month      p50 1.2ms  p95 3.6ms  p99 7.1ms  max 32.6ms
+events_page        p50 0.8ms  p95 1.8ms  p99 5.8ms  max 46.2ms
+== write_only_50k_events: 499 req/s, failed 0.000%, dropped 64
+ingest             p50 1.8ms  p95 12.5ms  p99 90.0ms  max 291.7ms
+== write_only_single_event_1000rps: 1000 req/s, failed 0.000%, dropped 19
+ingest             p50 0.5ms  p95 1.2ms  p99 3.6ms  max 121.0ms
+== read_only_1000rps: 995 req/s, failed 0.000%, dropped 287
+usage_24h_hourly   p50 0.8ms  p95 6.7ms  p99 71.7ms  max 328.8ms
+events_page        p50 0.9ms  p95 7.3ms  p99 70.2ms  max 342.7ms
+usage_30d_daily    p50 1.5ms  p95 12.3ms  p99 99.3ms  max 353.7ms
+summary_month      p50 1.1ms  p95 10.5ms  p99 104.2ms  max 316.0ms
+== mixed_40k_events_600_reads: 994 req/s, failed 0.000%, dropped 376
+usage_24h_hourly   p50 1.3ms  p95 95.3ms  p99 205.7ms  max 474.5ms
+summary_month      p50 2.0ms  p95 97.8ms  p99 222.5ms  max 717.1ms
+usage_30d_daily    p50 2.5ms  p95 100.3ms  p99 214.2ms  max 496.7ms
+events_page        p50 1.3ms  p95 86.2ms  p99 190.1ms  max 497.8ms
+ingest             p50 2.5ms  p95 119.3ms  p99 249.7ms  max 583.5ms
