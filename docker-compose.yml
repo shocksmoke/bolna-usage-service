@@ -1,0 +1,108 @@
+# `docker compose up --build` starts PostgreSQL, applies migrations, and serves the API on :8000.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: usage
+      POSTGRES_PASSWORD: usage
+      POSTGRES_DB: usage
+    ports: ["5432:5432"]
+    shm_size: 2g
+    volumes: [pgdata:/var/lib/postgresql/data]
+    # Sized for a laptop-class Docker VM (8 GB RAM, ~10 CPUs). See README "Key decisions".
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=2GB
+      - -c
+      - effective_cache_size=5GB
+      - -c
+      - work_mem=32MB
+      - -c
+      - maintenance_work_mem=1GB
+      - -c
+      - max_wal_size=16GB
+      - -c
+      - checkpoint_timeout=15min
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - wal_compression=lz4
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - max_worker_processes=16
+      - -c
+      - max_parallel_workers=8
+      - -c
+      - max_parallel_maintenance_workers=4
+      - -c
+      - track_io_timing=on
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U usage -d usage"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build: .
+    command: ["python", "-m", "app.migrate"]
+    environment: &appenv
+      DATABASE_URL: postgresql://usage:usage@db:5432/usage
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin-token}
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: .
+    environment:
+      <<: *appenv
+      DB_POOL_MIN: "4"
+      DB_POOL_MAX: "16"
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-off tools, not started by `up`:
+  #   docker compose run --rm seed [--events N]
+  #   docker compose run --rm test
+  seed:
+    build: .
+    profiles: [tools]
+    entrypoint: ["python", "-m", "scripts.seed"]
+    environment: *appenv
+    depends_on:
+      db: { condition: service_healthy }
+
+  test:
+    build: .
+    profiles: [tools]
+    command: ["pytest", "-q"]
+    environment:
+      DATABASE_URL: postgresql://usage:usage@db:5432/usage_test
+      ADMIN_DATABASE_URL: postgresql://usage:usage@db:5432/usage
+    depends_on:
+      db: { condition: service_healthy }
+
+  k6:
+    image: grafana/k6:0.54.0
+    profiles: [tools]
+    volumes: ["./bench:/bench"]
+    environment:
+      BASE_URL: http://api:8000
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
