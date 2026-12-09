@@ -10,7 +10,7 @@ router = APIRouter(prefix="/v1/tenants", tags=["admin"], dependencies=[Depends(r
 async def create_tenant(body: TenantCreate, request: Request) -> TenantCreated:
     """Creates a tenant and returns its API key. The key is shown only once."""
     key = new_api_key()
-    tenant_id = await request.app.state.pool.fetchval(
+    tenant_id = await request.app.state.write_pool.fetchval(
         "INSERT INTO tenants (name, api_key_hash) VALUES ($1, $2) RETURNING id", body.name, hash_key(key)
     )
     return TenantCreated(id=tenant_id, name=body.name, api_key=key)

@@ -138,7 +138,43 @@ async def test_concurrent_writers_keep_rollup_exact(client, tenant):
     inserted = sum(r.json()["inserted"] for r in results)
     assert inserted == len(canonical)
 
-    pool = app.state.pool
+    pool = app.state.read_pool
     raw = await pool.fetchval("SELECT count(*) FROM usage_events WHERE tenant_id = $1", tenant_id)
-    rolled = await pool.fetchval("SELECT sum(event_count) FROM usage_hourly WHERE tenant_id = $1", tenant_id)
-    assert raw == rolled == inserted
+    hourly = await pool.fetchval("SELECT sum(event_count) FROM usage_hourly WHERE tenant_id = $1", tenant_id)
+    daily = await pool.fetchval("SELECT sum(event_count) FROM usage_daily WHERE tenant_id = $1", tenant_id)
+    assert raw == hourly == daily == inserted
+
+
+async def test_daily_plus_edge_hours_match_raw_events(client, tenant):
+    """Day/month/summary reads combine usage_daily (whole days) with usage_hourly (partial
+    edge days). For many arbitrary ranges they must equal a brute-force count."""
+    headers, _ = tenant
+    base = NOW - timedelta(days=4)
+    events = [ev(random.choice(["a.x", "b.y"]), random.randint(1, 9), base + timedelta(minutes=random.randint(0, 4 * 24 * 60)))
+              for _ in range(800)]
+    for i in range(0, len(events), 200):
+        await client.post("/v1/events", json={"events": events[i:i + 200]}, headers=headers)
+
+    def floor_h(t):
+        return t.replace(minute=0, second=0, microsecond=0)
+
+    for _ in range(25):
+        a = base + timedelta(minutes=random.randint(0, 4 * 24 * 60))
+        b = a + timedelta(minutes=random.randint(1, 4 * 24 * 60))
+        lo, hi = floor_h(a), floor_h(b) + (timedelta(hours=1) if floor_h(b) != b else timedelta())
+        expected = {}
+        for e in events:
+            t = datetime.fromisoformat(e["occurred_at"])
+            if lo <= t < hi:
+                c, q = expected.get(e["event_type"], (0, 0))
+                expected[e["event_type"]] = (c + 1, q + e["quantity"])
+        params = {"start": a.isoformat(), "end": b.isoformat()}
+        r = await client.get("/v1/usage/summary", params=params, headers=headers)
+        got = {d["event_type"]: (d["event_count"], d["quantity"]) for d in r.json()["data"]}
+        assert got == expected, (a, b)
+        r = await client.get("/v1/usage", params=params | {"granularity": "day"}, headers=headers)
+        per_day = {}
+        for p in r.json()["data"]:
+            c, q = per_day.get(p["event_type"], (0, 0))
+            per_day[p["event_type"]] = (c + p["event_count"], q + p["quantity"])
+        assert per_day == expected, (a, b)

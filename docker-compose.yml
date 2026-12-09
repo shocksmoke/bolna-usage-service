@@ -64,7 +64,8 @@ services:
     environment:
       <<: *appenv
       DB_POOL_MIN: "4"
-      DB_POOL_MAX: "16"
+      DB_WRITE_POOL_MAX: "12"
+      DB_READ_POOL_MAX: "12"
     ports: ["8000:8000"]
     depends_on:
       migrate: { condition: service_completed_successfully }

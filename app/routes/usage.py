@@ -20,25 +20,48 @@ MAX_RANGE = {
     Granularity.day: timedelta(days=400),
     Granularity.month: timedelta(days=3 * 366),
 }
+MAX_SUMMARY_RANGE = timedelta(days=400)
 
-# Reads only the hourly rollup: a 30-day, 8-event-type query touches <= 5,760 rows
-# no matter how many raw events the tenant has.
-USAGE_SQL = """
-SELECT date_trunc($4, bucket) AS period, event_type,
+# Only rollups are read, never raw events. Hour granularity reads usage_hourly.
+# Everything else reads usage_daily for the whole UTC days inside [start, end) and
+# usage_hourly only for the partial days at either edge (<= 46 hourly rows per type).
+#   $1 tenant  $2 start  $3 end  $4 first whole day  $5 end of last whole day
+#   $6 event_type filter (nullable)  $7 date_trunc unit (timeseries only)
+_MIXED_SOURCE = """
+    SELECT bucket, event_type, event_count, quantity_sum FROM usage_daily
+     WHERE tenant_id = $1 AND bucket >= $4 AND bucket < $5
+       AND ($6::text IS NULL OR event_type = $6)
+    UNION ALL
+    SELECT bucket, event_type, event_count, quantity_sum FROM usage_hourly
+     WHERE tenant_id = $1 AND bucket >= $2 AND bucket < $4
+       AND ($6::text IS NULL OR event_type = $6)
+    UNION ALL
+    SELECT bucket, event_type, event_count, quantity_sum FROM usage_hourly
+     WHERE tenant_id = $1 AND bucket >= $5 AND bucket < $3
+       AND ($6::text IS NULL OR event_type = $6)
+"""
+
+TIMESERIES_SQL = f"""
+SELECT date_trunc($7, bucket) AS period, event_type,
        sum(event_count)::bigint AS event_count, sum(quantity_sum)::bigint AS quantity
-FROM usage_hourly
-WHERE tenant_id = $1 AND bucket >= $2 AND bucket < $3
-  AND ($5::text IS NULL OR event_type = $5)
+FROM ({_MIXED_SOURCE}) src
 GROUP BY 1, 2
 ORDER BY 1, 2
 """
 
-SUMMARY_SQL = """
+SUMMARY_SQL = f"""
 SELECT event_type, sum(event_count)::bigint AS event_count, sum(quantity_sum)::bigint AS quantity
-FROM usage_hourly
-WHERE tenant_id = $1 AND bucket >= $2 AND bucket < $3
+FROM ({_MIXED_SOURCE}) src
 GROUP BY 1
 ORDER BY 1
+"""
+
+HOURLY_SQL = """
+SELECT bucket AS period, event_type, event_count, quantity_sum AS quantity
+FROM usage_hourly
+WHERE tenant_id = $1 AND bucket >= $2 AND bucket < $3
+  AND ($4::text IS NULL OR event_type = $4)
+ORDER BY 1, 2
 """
 
 
@@ -51,14 +74,25 @@ def _hour_ceil(ts: datetime) -> datetime:
     return f if f == ts else f + timedelta(hours=1)
 
 
+def _day_floor(ts: datetime) -> datetime:
+    return ts.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 def _aligned_range(start: datetime, end: datetime, max_span: timedelta) -> tuple[datetime, datetime]:
-    """Rollups are hourly, so the effective range is widened to whole UTC hours."""
+    """Rollups are hourly at the finest, so the range is widened to whole UTC hours."""
     if end <= start:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "end must be after start")
     s, e = _hour_floor(start), _hour_ceil(end)
     if e - s > max_span:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"range too large (max {max_span.days} days)")
     return s, e
+
+
+def _whole_days(s: datetime, e: datetime) -> tuple[datetime, datetime]:
+    """[d0, d1): the whole UTC days inside [s, e). Empty (d0 == d1 == e) if there are none."""
+    d0 = _day_floor(s) if _day_floor(s) == s else _day_floor(s) + timedelta(days=1)
+    d1 = _day_floor(e)
+    return (d0, d1) if d0 < d1 else (e, e)
 
 
 @router.get("", response_model=UsageResponse)
@@ -72,9 +106,12 @@ async def usage_timeseries(
 ) -> UsageResponse:
     """Usage per period and event type. Periods are UTC; the range is widened to whole hours."""
     s, e = _aligned_range(start, end, MAX_RANGE[granularity])
-    rows = await request.app.state.pool.fetch(
-        USAGE_SQL, tenant_id, s, e, granularity.value, event_type
-    )
+    pool = request.app.state.read_pool
+    if granularity is Granularity.hour:
+        rows = await pool.fetch(HOURLY_SQL, tenant_id, s, e, event_type)
+    else:
+        d0, d1 = _whole_days(s, e)
+        rows = await pool.fetch(TIMESERIES_SQL, tenant_id, s, e, d0, d1, event_type, granularity.value)
     return UsageResponse(
         start=s, end=e, granularity=granularity, data=[UsagePoint(**dict(r)) for r in rows]
     )
@@ -87,7 +124,8 @@ async def usage_summary(
     end: AwareDatetime,
     tenant_id: int = Depends(current_tenant),
 ) -> SummaryResponse:
-    """Totals per event type over the range (e.g. for a billing period)."""
-    s, e = _aligned_range(start, end, timedelta(days=400))
-    rows = await request.app.state.pool.fetch(SUMMARY_SQL, tenant_id, s, e)
+    """Totals per event type over the range (e.g. a billing period), exact to the hour."""
+    s, e = _aligned_range(start, end, MAX_SUMMARY_RANGE)
+    d0, d1 = _whole_days(s, e)
+    rows = await request.app.state.read_pool.fetch(SUMMARY_SQL, tenant_id, s, e, d0, d1, None)
     return SummaryResponse(start=s, end=e, data=[SummaryItem(**dict(r)) for r in rows])

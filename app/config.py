@@ -6,7 +6,8 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://usage:usage@localhost:5432/usage"
     db_pool_min: int = 2
-    db_pool_max: int = 10
+    db_write_pool_max: int = 10
+    db_read_pool_max: int = 10
     # Admin token for creating tenants. Unset = tenant creation endpoint disabled.
     admin_token: str | None = None
 

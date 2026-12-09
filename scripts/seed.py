@@ -6,7 +6,8 @@ is far faster than streaming rows from Python. Bulk-load order:
   1. tenants 1..N with API keys `demo-key-<id>` (demo only; real keys come from POST /v1/tenants)
   2. drop the events PK, load events in parallel chunks (synchronous_commit off)
   3. rebuild the PK per partition in parallel, then re-attach it on the parent
-  4. build the hourly rollup per partition in parallel (an hour never spans two months)
+  4. build the hourly rollup per partition in parallel (an hour never spans two months),
+     then the daily rollup from the hourly one
   5. VACUUM ANALYZE so the planner has stats and index-only scans work
 
 Shape of the data (Bolna-like voice-AI SaaS):
@@ -101,7 +102,7 @@ async def main(args: argparse.Namespace) -> None:
     if existing and not args.reset:
         raise SystemExit("usage_events is not empty; rerun with --reset to wipe and reseed")
     if args.reset:
-        await conn.execute("TRUNCATE usage_events, usage_hourly, tenants RESTART IDENTITY")
+        await conn.execute("TRUNCATE usage_events, usage_hourly, usage_daily, tenants RESTART IDENTITY")
         log("truncated existing data", t0)
 
     await conn.execute(
@@ -161,10 +162,19 @@ async def main(args: argparse.Namespace) -> None:
     await run_parallel(dsn, args.workers, parts, build_rollup)
     log("built hourly rollup", t0)
 
+    await conn.execute(
+        """
+        INSERT INTO usage_daily (tenant_id, bucket, event_type, event_count, quantity_sum)
+        SELECT tenant_id, date_trunc('day', bucket), event_type, sum(event_count), sum(quantity_sum)
+        FROM usage_hourly GROUP BY 1, 2, 3
+        """
+    )
+    log("built daily rollup", t0)
+
     async def vacuum(c: asyncpg.Connection, rel: str) -> None:
         await c.execute(f"VACUUM (ANALYZE) {rel}")
 
-    await run_parallel(dsn, args.workers, parts + ["usage_hourly", "tenants"], vacuum)
+    await run_parallel(dsn, args.workers, parts + ["usage_hourly", "usage_daily", "tenants"], vacuum)
     await conn.execute("ANALYZE usage_events")
 
     stats = await conn.fetchrow(

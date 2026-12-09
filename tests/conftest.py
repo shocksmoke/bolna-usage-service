@@ -30,11 +30,12 @@ async def client(database):
     from app import config
 
     config.settings.admin_token = ADMIN_TOKEN
-    app.state.pool = await create_pool(TEST_DSN)
+    app.state.read_pool = await create_pool(TEST_DSN)
+    app.state.write_pool = app.state.read_pool
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
-    await app.state.pool.close()
+    await app.state.read_pool.close()
 
 
 @pytest.fixture

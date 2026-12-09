@@ -38,6 +38,17 @@ rolled AS (
        SET event_count  = h.event_count  + EXCLUDED.event_count,
            quantity_sum = h.quantity_sum + EXCLUDED.quantity_sum
     RETURNING 1
+),
+rolled_daily AS (
+    INSERT INTO usage_daily AS d (tenant_id, bucket, event_type, event_count, quantity_sum)
+    SELECT $1, date_trunc('day', occurred_at), event_type, count(*), sum(quantity)
+    FROM ins
+    GROUP BY 2, 3
+    ORDER BY 2, 3
+    ON CONFLICT (tenant_id, bucket, event_type) DO UPDATE
+       SET event_count  = d.event_count  + EXCLUDED.event_count,
+           quantity_sum = d.quantity_sum + EXCLUDED.quantity_sum
+    RETURNING 1
 )
 SELECT (SELECT count(*) FROM ins) AS inserted
 """
@@ -76,7 +87,7 @@ async def ingest(
         [e.properties for e in events],
     )
 
-    pool: asyncpg.Pool = request.app.state.pool
+    pool: asyncpg.Pool = request.app.state.write_pool
     for attempt in range(4):
         try:
             inserted = await pool.fetchval(INGEST_SQL, *args)
@@ -112,15 +123,18 @@ ORDER BY occurred_at DESC, event_id DESC
 LIMIT $5
 """
 
-# The full-row comparison matches the PK column order, so the cursor becomes an
-# index bound (an Index Cond, not a Filter): page N costs the same as page 1.
+# The cursor also tightens the plain range bound (occurred_at < cursor + 1us). With only
+# the row comparison, the planner misestimates its selectivity and picks Append + Sort,
+# reading every row older than the cursor (105 ms on the biggest tenant). With the plain
+# bound it keeps Merge Append + Limit and stops after `limit` rows (3 ms): page N costs
+# the same as page 1. Measured in bench/explain.sql.
 LIST_NEXT_SQL = f"""
 SELECT {_LIST_COLS}
 FROM usage_events
 WHERE tenant_id = $1
-  AND occurred_at >= $2 AND occurred_at < $3
+  AND occurred_at >= $2 AND occurred_at < LEAST($3, $6::timestamptz + interval '1 microsecond')
   AND ($4::text IS NULL OR event_type = $4)
-  AND (tenant_id, occurred_at, event_id) < ($1, $6, $7)
+  AND (occurred_at, event_id) < ($6, $7)
 ORDER BY occurred_at DESC, event_id DESC
 LIMIT $5
 """
@@ -139,7 +153,7 @@ async def list_events(
     """Raw events, newest first, keyset-paginated (stable under concurrent inserts)."""
     if end <= start:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "end must be after start")
-    pool = request.app.state.pool
+    pool = request.app.state.read_pool
     if cursor:
         c_ts, c_id = _decode_cursor(cursor)
         rows = await pool.fetch(LIST_NEXT_SQL, tenant_id, start, end, event_type, limit, c_ts, c_id)

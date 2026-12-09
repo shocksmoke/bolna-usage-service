@@ -34,7 +34,7 @@ async def current_tenant(
     if hit and hit[1] > now:
         return hit[0]
 
-    pool = request.app.state.pool
+    pool = request.app.state.read_pool
     tenant_id = await pool.fetchval("SELECT id FROM tenants WHERE api_key_hash = $1", digest)
     if tenant_id is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid API key")
